@@ -1,11 +1,11 @@
 """
 CHSR-Net: Causal Hierarchical Seasonal-Spatial Residual Network
 Unifies Route A (Causal Adaptive Harmonic Prior + Horizon-Aware Gate + IQR Scaling)
-and Route B (Correlation-Gated Spatial Common-Mode + Orthogonal Local Deviation)
+and Route B (Correlation-Gated Spatial Common-Mode + Complementary Local Deviation)
 with Split-Conformal 90% Prediction Intervals.
 
 Designed for both:
-  1. PyTorch end-to-end training (on GPU/4090 server: `CHSRNet` nn.Module)
+  1. PyTorch end-to-end training (exact paper model `CHSRNetTorch` in `code/train_chsr_torch.py`)
   2. Fast closed-form causal ridge solver (`CHSRLinear`, pure NumPy, zero-dependency fallback)
 """
 
@@ -366,13 +366,13 @@ if HAS_TORCH:
             pooled = (w * h).sum(dim=1)  # (B, d)
             return pooled + self.proj_last(r[:, -1:])
 
-    class CHSRNet(nn.Module):
+    class LegacyConvCHSRNet(nn.Module):
         """
         End-to-End PyTorch CHSR-Net (Route A + Route B):
           - Takes causal harmonic prior `s_fut` (B, H, C), anchor `x_t` (B, 1, C),
             de-seasonalized residual history `r_hist` (B, L, C), and causal spatial matrix `W_sp` (C, C).
           - Route A: Learnable horizon-aware seasonal-anchor gate alpha(h, c) + monotonic confidence gate g(h).
-          - Route B: Correlation-gated spatial common-mode branch + orthogonal local-deviation branch.
+          - Route B: Correlation-gated spatial common-mode branch + complementary local-deviation branch.
           - Outputs point forecast (B, H, C) and optional quantile bounds (q05, q95) for 90% PI.
         Complexity: O(C * L * d) — strictly linear in both sequence length L and sensor count C!
         """

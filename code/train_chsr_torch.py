@@ -338,7 +338,7 @@ class CHSRNetTorch(nn.Module):
     Unifies:
       - Route A: Causal Adaptive Harmonic Prior + Learnable Horizon-Aware OOS Gate alpha(h, c)
                  + Zero-Init Monotonic Horizon Residual Gate g(h)
-      - Route B: Causal Correlation-Gated Spatial Common-Mode Branch + Orthogonal Local-Deviation Branch
+      - Route B: Causal Correlation-Gated Spatial Common-Mode Branch + Complementary Local-Deviation Branch
     Complexity: O(C * L) — strictly linear in both look-back length L and channel count C.
     """
 
@@ -793,29 +793,47 @@ def main():
 
     results = {"timestamp": time.strftime("%Y-%m-%d %H:%M:%S"), "torch_version": torch.__version__, "datasets": {}}
 
-    # 1. Hongfu Bridge (5 seeds: 42..46)
-    x_hf, obs_hf, _ = load_hongfu(repo_root)
-    results["datasets"]["Hongfu_Bridge"] = run_benchmark_dataset(
-        "Hongfu Bridge (4-ch Deflection, 5 seeds)",
-        x_hf, obs_hf, train_end=784, val_end=896, L=149, H=30, min_tr=300,
-        periods=(365.25, 182.625), seeds=[42, 43, 44, 45, 46],
-        run_full_ablation=True, run_dropout=True,
-    )
+    def _find_first(candidates: list[Path]) -> Path | None:
+        for p in candidates:
+            if p.exists():
+                return p
+        return None
+
+    # 1. Hongfu Bridge (proprietary SHM dataset; skipped cleanly if unavailable)
+    hf_dir = repo_root / "data/Hongfu/deflection"
+    if hf_dir.exists() and list(hf_dir.glob("*.xls")):
+        x_hf, obs_hf, _ = load_hongfu(repo_root)
+        results["datasets"]["Hongfu_Bridge"] = run_benchmark_dataset(
+            "Hongfu Bridge (4-ch Deflection, 5 seeds)",
+            x_hf, obs_hf, train_end=784, val_end=896, L=149, H=30, min_tr=300,
+            periods=(365.25, 182.625), seeds=[42, 43, 44, 45, 46],
+            run_full_ablation=True, run_dropout=True,
+        )
+    else:
+        print("[Info] Skipping Hongfu Bridge (proprietary data not present under data/Hongfu/deflection).", flush=True)
 
     # 2. KW51 Railway Bridge (11 modal frequencies, 472 days, 3 seeds)
-    kw = pd.read_csv(exp_base / "bridge_data/kw_daily.csv", index_col=0)
-    fcols = [c for c in kw.columns if c.startswith("f") and kw[c].iloc[:360].notna().mean() >= 0.80]
-    kw_x = kw[fcols].ffill().bfill().to_numpy()
-    kw_o = kw[fcols].notna().to_numpy()
-    results["datasets"]["KW51_Bridge"] = run_benchmark_dataset(
-        "KW51 Railway Bridge (11-ch Modal Freq, 3 seeds)",
-        kw_x, kw_o, train_end=300, val_end=360, L=90, H=30, min_tr=120,
-        periods=(365.25,), seeds=[42, 43, 44], rel_ratio=True,
-    )
+    kw_path = _find_first([repo_root / "data/kw_daily.csv", exp_base / "bridge_data/kw_daily.csv"])
+    if kw_path is not None:
+        kw = pd.read_csv(kw_path, index_col=0)
+        fcols = [c for c in kw.columns if c.startswith("f") and kw[c].iloc[:360].notna().mean() >= 0.80]
+        kw_x = kw[fcols].ffill().bfill().to_numpy()
+        kw_o = kw[fcols].notna().to_numpy()
+        results["datasets"]["KW51_Bridge"] = run_benchmark_dataset(
+            "KW51 Railway Bridge (11-ch Modal Freq, 3 seeds)",
+            kw_x, kw_o, train_end=300, val_end=360, L=90, H=30, min_tr=120,
+            periods=(365.25,), seeds=[42, 43, 44], rel_ratio=True,
+        )
+    else:
+        print("[Info] Skipping KW51 Bridge (place kw_daily.csv under data/ to run).", flush=True)
 
     # 3. ETTh1 (7-ch daily) & ETTh1-OT & ETTh2-OT (3 seeds)
     for ename in ("ETTh1", "ETTh2"):
-        df = pd.read_csv(exp_base / f"20261216-aei-dse/kernel/{ename}.csv")
+        ep = _find_first([repo_root / f"data/{ename}.csv", exp_base / f"20261216-aei-dse/kernel/{ename}.csv"])
+        if ep is None:
+            print(f"[Info] Skipping {ename} (place {ename}.csv under data/ to run).", flush=True)
+            continue
+        df = pd.read_csv(ep)
         df["day"] = df["date"].str[:10]
         daily = df.groupby("day")[["HUFL", "HULL", "MUFL", "MULL", "LUFL", "LULL", "OT"]].mean().iloc[1:-1]
         T_e = len(daily)
@@ -835,15 +853,19 @@ def main():
         )
 
     # 4. Jena Weather (Daily Temp, 2923 days, 3 seeds)
-    df_j = pd.read_csv(exp_base / "20261216-aei-dse/seasonal/jena_daily.csv")
-    jx = df_j[["T (degC)"]].ffill().bfill().to_numpy()
-    jo = df_j[["T (degC)"]].notna().to_numpy()
-    T_j = len(jx)
-    results["datasets"]["Jena_Weather_daily"] = run_benchmark_dataset(
-        "Jena Weather (Daily Temp, 3 seeds)",
-        jx, jo, train_end=int(T_j * 0.6), val_end=int(T_j * 0.7),
-        L=149, H=30, min_tr=365, periods=(365.25, 182.625), seeds=[42, 43, 44],
-    )
+    jp = _find_first([repo_root / "data/jena_daily.csv", exp_base / "20261216-aei-dse/seasonal/jena_daily.csv"])
+    if jp is not None:
+        df_j = pd.read_csv(jp)
+        jx = df_j[["T (degC)"]].ffill().bfill().to_numpy()
+        jo = df_j[["T (degC)"]].notna().to_numpy()
+        T_j = len(jx)
+        results["datasets"]["Jena_Weather_daily"] = run_benchmark_dataset(
+            "Jena Weather (Daily Temp, 3 seeds)",
+            jx, jo, train_end=int(T_j * 0.6), val_end=int(T_j * 0.7),
+            L=149, H=30, min_tr=365, periods=(365.25, 182.625), seeds=[42, 43, 44],
+        )
+    else:
+        print("[Info] Skipping Jena Weather (place jena_daily.csv under data/ to run).", flush=True)
 
     out_path = repo_root / args.output
     out_path.parent.mkdir(parents=True, exist_ok=True)

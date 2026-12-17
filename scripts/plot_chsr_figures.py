@@ -724,8 +724,149 @@ def make_fig5_mechanism_diagnostics(res: dict, diag: dict):
     save_fig(fig, "Fig_CHSR_5_Mechanism_Diagnostics")
 
 
+# ============================================================
+# Figure 0 (NEW): Real-World Cyber-Physical SHM Scenario & Three Bottlenecks
+# ============================================================
+def make_fig0_scenario():
+    x_hf, obs_hf, _ = load_hongfu(REPO_ROOT)
+    kw = pd.read_csv(REPO_ROOT / "experiments/bridge_data/kw_daily.csv", index_col=0)
+    fcols = [c for c in kw.columns if c.startswith("f") and kw[c].iloc[:360].notna().mean() >= 0.80]
+    kw_x = kw[fcols].ffill().bfill().to_numpy()
+
+    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(11.4, 3.65), gridspec_kw={"width_ratios": [1.12, 1.0, 1.0]})
+
+    # ----------------------------------------------------------
+    # Panel (a): Sub-Annual Window Gap on Hongfu Bridge (Real Data + Bridge Schematic)
+    # ----------------------------------------------------------
+    t_hf = np.arange(len(x_hf))
+    en_obs = np.where(obs_hf[:, 0], x_hf[:, 0], np.nan)
+    ax1.plot(t_hf, en_obs, color=C_NAVY, lw=1.15, alpha=0.92, label="Observed EN Deflection")
+
+    win_start, win_end = 747, 896
+    ax1.axvspan(win_start, win_end, color=C_ORANGE, alpha=0.22, label=r"Look-back $L=149$ d")
+    ax1.axvspan(win_end, win_end + 30, color=C_TEAL, alpha=0.22, label=r"Horizon $H=30$ d")
+    ax1.axvline(win_end, color=C_RED, ls="--", lw=1.0)
+
+    y_min, y_max = np.nanmin(en_obs), np.nanmax(en_obs)
+    yr_y = y_min - 0.13 * (y_max - y_min)
+    ax1.annotate("", xy=(100, yr_y), xytext=(465, yr_y),
+                 arrowprops=dict(arrowstyle="<->", color=C_BLUE, lw=1.25))
+    ax1.text(282, yr_y - 1.1, r"1 Annual Cycle ($365.25$ d $\gg L$)", ha="center", va="top",
+             fontsize=6.4, fontweight="bold", color=C_BLUE)
+
+    # Mini two-span tied-arch bridge schematic in top-left inset
+    ax_b = ax1.inset_axes([0.04, 0.72, 0.54, 0.25])
+    ax_b.set_xlim(0, 10)
+    ax_b.set_ylim(0, 3.0)
+    ax_b.axis("off")
+    ax_b.add_patch(FancyBboxPatch((0.1, 0.1), 9.8, 2.8, boxstyle="round,pad=0.05,rounding_size=0.2",
+                                  facecolor="#F8F9F9", edgecolor=C_LGRAY, lw=0.8))
+    ax_b.plot([0.6, 9.4], [0.95, 0.95], color=C_DARK, lw=2.0)
+    for px in [0.9, 5.0, 9.1]:
+        ax_b.plot([px, px], [0.35, 0.95], color=C_GRAY, lw=2.2)
+    xa1 = np.linspace(0.9, 5.0, 40)
+    ya1 = 0.95 + 1.35 * np.sin(np.pi * (xa1 - 0.9) / 4.1)
+    xa2 = np.linspace(5.0, 9.1, 40)
+    ya2 = 0.95 + 1.35 * np.sin(np.pi * (xa2 - 5.0) / 4.1)
+    ax_b.plot(xa1, ya1, color=C_NAVY, lw=1.6)
+    ax_b.plot(xa2, ya2, color=C_NAVY, lw=1.6)
+    for sx, col in [(2.65, C_TEAL), (3.25, C_TEAL), (6.75, C_RED), (7.35, C_TEAL)]:
+        ax_b.scatter([sx], [0.95], color=col, s=16, zorder=5)
+    ax_b.text(2.75, 2.52, "West (WN, WS)", ha="center", va="center", fontsize=5.0, color=C_DARK, fontweight="bold")
+    ax_b.text(7.25, 2.52, "East (EN, ES)", ha="center", va="center", fontsize=5.0, color=C_DARK, fontweight="bold")
+
+    ax1.set_ylim(y_min - 0.28 * (y_max - y_min), y_max + 0.36 * (y_max - y_min))
+    ax1.set_xlim(0, len(x_hf) - 1)
+    ax1.set_xlabel("Calendar Day (Nov 2021 – Dec 2024)")
+    ax1.set_ylabel("Mid-Span Deflection (mm)")
+    ax1.set_title("(a) Sub-Annual Window Gap (Hongfu)")
+    ax1.legend(loc="lower right", frameon=True, facecolor="white", framealpha=0.93, edgecolor=C_LGRAY, fontsize=6.2)
+
+    # ----------------------------------------------------------
+    # Panel (b): Structural Intervention Regime Shift (KW51 Real Data)
+    # ----------------------------------------------------------
+    shifts = [abs(kw_x[360:, j].mean() - kw_x[:200, j].mean()) / (kw_x[:200, j].std() + 1e-6) for j in range(kw_x.shape[1])]
+    j_best = int(np.argmax(shifts))
+    y_kw = kw_x[:, j_best]
+    t_kw = np.arange(len(y_kw))
+
+    ax2.axvspan(0, 215, color="#EBF5FB", alpha=0.55)
+    ax2.axvspan(215, 340, color="#FADBD8", alpha=0.45)
+    ax2.axvspan(340, len(y_kw) - 1, color="#E8F8F5", alpha=0.55)
+    ax2.plot(t_kw, y_kw, color=C_DARK, lw=1.25, label=f"Observed Mode {fcols[j_best]}")
+
+    t_te = np.arange(360, len(y_kw))
+    pre_mean = y_kw[:215].mean()
+    post_anchor = y_kw[353:360].mean()
+    naive_curve = pre_mean + 0.04 * (y_kw.max() - y_kw.min()) * np.sin(2 * np.pi * (t_te - 360) / 180.0)
+    ax2.plot(t_te, naive_curve, color=C_RED, ls="--", lw=1.5, label="Naive Periodic Extrap.")
+    ax2.plot(t_te, np.full_like(t_te, post_anchor, dtype=float), color=C_NAVY, lw=2.0, label="Guard Denoised Anchor")
+
+    y_lo, y_hi = y_kw.min(), y_kw.max()
+    yspan = y_hi - y_lo
+    ax2.text(105, y_hi + 0.14 * yspan, "Pre-Retrofit", ha="center", va="center", fontsize=6.2, fontweight="bold", color=C_BLUE)
+    ax2.text(277, y_hi + 0.14 * yspan, "Retrofitting", ha="center", va="center", fontsize=6.2, fontweight="bold", color=C_RED)
+    ax2.text(406, y_hi + 0.14 * yspan, "Post", ha="center", va="center", fontsize=6.2, fontweight="bold", color=C_TEAL)
+    ax2.annotate(r"Guard: $\bar{\alpha}_{\mathrm{init}}=0.085<0.25$",
+                 xy=(360, post_anchor), xytext=(145, y_hi - 0.10 * yspan),
+                 ha="center", fontsize=6.0, fontweight="bold", color=C_NAVY,
+                 bbox=dict(boxstyle="round,pad=0.20", facecolor="#EBF5FB", edgecolor=C_BLUE, lw=0.8),
+                 arrowprops=dict(arrowstyle="->", color=C_NAVY, lw=1.0))
+
+    ax2.set_ylim(y_lo - 0.10 * yspan, y_hi + 0.25 * yspan)
+    ax2.set_xlim(0, len(y_kw) - 1)
+    ax2.set_xlabel("Monitoring Day (KW51 Bridge)")
+    ax2.set_ylabel("Modal Frequency (Hz)")
+    ax2.set_title("(b) Retrofitting Regime Shift (KW51)")
+    ax2.legend(loc="lower left", frameon=True, facecolor="white", framealpha=0.94, edgecolor=C_LGRAY, fontsize=6.0)
+
+    # ----------------------------------------------------------
+    # Panel (c): 30-Day Telemetry Blackout & Spatial Common-Mode Recovery (Hongfu)
+    # ----------------------------------------------------------
+    seg_s, seg_e = 960, 1030
+    t_seg = np.arange(seg_s, seg_e) - (seg_s + 40)
+    y_en = x_hf[seg_s:seg_e, 0]
+    y_es = x_hf[seg_s:seg_e, 1] - (x_hf[seg_s, 1] - x_hf[seg_s, 0])
+    y_wn = x_hf[seg_s:seg_e, 2] - (x_hf[seg_s, 2] - x_hf[seg_s, 0])
+    y_ws = x_hf[seg_s:seg_e, 3] - (x_hf[seg_s, 3] - x_hf[seg_s, 0])
+    sibling_mean = (y_es + y_wn + y_ws) / 3.0
+
+    b_start, b_end = 10, 41
+    y_en_frozen = y_en.copy()
+    y_en_frozen[b_start:b_end] = y_en[b_start]
+
+    ax3.axvspan(-30, 0, color="#FADBD8", alpha=0.45, label="30-d Blackout on EN")
+    ax3.axvline(0, color=C_GRAY, ls="--", lw=1.0)
+    ax3.plot(t_seg[:b_end], y_es[:b_end], color=C_LGRAY, lw=0.9, alpha=0.9)
+    ax3.plot(t_seg[:b_end], y_wn[:b_end], color=C_LGRAY, lw=0.9, alpha=0.9)
+    ax3.plot(t_seg[:b_end], y_ws[:b_end], color=C_LGRAY, lw=0.9, alpha=0.9, label="Healthy Siblings (ES/WN/WS)")
+    ax3.plot(t_seg, y_en, color="#111111", lw=1.45, label="True EN Deflection")
+    ax3.plot(t_seg[b_start:b_end], y_en_frozen[b_start:b_end], color=C_RED, ls="--", lw=1.65, label="Frozen EN Telemetry")
+    ax3.plot(t_seg[b_start:b_end], sibling_mean[b_start:b_end], color=C_TEAL, lw=2.0, label="Spatial Recovery (Route B)")
+
+    ax3.annotate(r"Recovered anchor $a^{\mathrm{eff}}_{t,c}$",
+                 xy=(0, sibling_mean[40]), xytext=(14.5, 14.3),
+                 ha="center", fontsize=6.0, fontweight="bold", color="#0E6251",
+                 bbox=dict(boxstyle="round,pad=0.20", facecolor="#E8F8F5", edgecolor=C_TEAL, lw=0.8),
+                 arrowprops=dict(arrowstyle="->", color=C_TEAL, lw=1.0))
+
+    ax3.set_xlim(-40, 29)
+    ax3.set_xlabel("Relative Day from Forecast Origin $t$")
+    ax3.set_ylabel("Aligned Deflection (mm)")
+    ax3.set_title("(c) 30-d Blackout & Spatial Recovery")
+    ax3.legend(loc="lower left", frameon=True, facecolor="white", framealpha=0.93, edgecolor=C_LGRAY, fontsize=5.8)
+
+    fig.tight_layout(w_pad=1.6)
+    save_fig(fig, "Fig_CHSR_0_Scenario")
+
+
 def main():
+    only_fig0 = "--only-fig0" in sys.argv
     skip_fig2 = "--skip-fig2" in sys.argv
+    print("Generating Figure 0 (Real-World Cyber-Physical SHM Scenario)...", flush=True)
+    make_fig0_scenario()
+    if only_fig0:
+        return
     res = json.loads(RES_JSON.read_text(encoding="utf-8"))
     diag = json.loads(DIAG_JSON.read_text(encoding="utf-8"))
     print("Generating Figure 1 (Overhauled Architecture)...", flush=True)
@@ -739,7 +880,7 @@ def main():
     make_fig4_crossdomain_and_efficiency(res)
     print("Generating Figure 5 (NEW Mechanism, Conformal Sharpness & Sensitivity)...", flush=True)
     make_fig5_mechanism_diagnostics(res, diag)
-    print("All 5 publication figures generated successfully.", flush=True)
+    print("All 6 publication figures generated successfully.", flush=True)
 
 
 if __name__ == "__main__":
